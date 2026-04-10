@@ -5,8 +5,7 @@ import {
 } from './firebase';
 import { 
   onAuthStateChanged, 
-  signInWithPopup, 
-  GoogleAuthProvider, 
+  signInAnonymously,
   signOut,
   User
 } from 'firebase/auth';
@@ -120,43 +119,37 @@ export default function App() {
   const [description, setDescription] = useState('');
   const [isAdding, setIsAdding] = useState(false);
 
-  const [isLoggingIn, setIsLoggingIn] = useState(false);
-  const [loginError, setLoginError] = useState<string | null>(null);
-
   // Auth Listener
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (!user) {
+        signInAnonymously(auth).catch(error => {
+          console.error("Anonymous auth error:", error);
+        });
+        return;
+      }
       setUser(user);
       setLoading(false);
       setIsAuthReady(true);
-      if (user) {
-        setIsLoggingIn(false);
-        setLoginError(null);
-      }
       
       // Test connection
-      if (user) {
-        const testConnection = async () => {
-          try {
-            await getDocFromServer(doc(db, 'test', 'connection'));
-          } catch (error) {
-            if(error instanceof Error && error.message.includes('the client is offline')) {
-              console.error("Please check your Firebase configuration.");
-            }
+      const testConnection = async () => {
+        try {
+          await getDocFromServer(doc(db, 'test', 'connection'));
+        } catch (error) {
+          if(error instanceof Error && error.message.includes('the client is offline')) {
+            console.error("Please check your Firebase configuration.");
           }
-        };
-        testConnection();
-      }
+        }
+      };
+      testConnection();
     });
     return () => unsubscribe();
   }, []);
 
   // Data Listener
   useEffect(() => {
-    if (!user || !isAuthReady) {
-      setTransactions([]);
-      return;
-    }
+    if (!user) return;
 
     const path = `users/${user.uid}/transactions`;
     const q = query(collection(db, path), orderBy('date', 'desc'), limit(50));
@@ -174,40 +167,15 @@ export default function App() {
     return () => unsubscribe();
   }, [user, isAuthReady]);
 
-  const handleLogin = async () => {
-    if (isLoggingIn) return;
-    
-    try {
-      setIsLoggingIn(true);
-      setLoginError(null);
-      const provider = new GoogleAuthProvider();
-      provider.setCustomParameters({ prompt: 'select_account' });
-      
-      await signInWithPopup(auth, provider);
-    } catch (error: any) {
-      console.error("Login error:", error);
-      setIsLoggingIn(false);
-      
-      if (error.code === 'auth/cancelled-popup-request') {
-        setLoginError("Uma tentativa de login já está em andamento. Por favor, aguarde.");
-      } else if (error.code === 'auth/popup-closed-by-user') {
-        setLoginError("O login foi cancelado. Tente novamente.");
-      } else if (error.code === 'auth/popup-blocked') {
-        setLoginError("O popup de login foi bloqueado pelo navegador. Por favor, permita popups para este site.");
-      } else {
-        setLoginError("Ocorreu um erro ao tentar fazer login. Tente novamente.");
-      }
-    }
-  };
-
   const handleLogout = () => signOut(auth);
 
   const handleAddTransaction = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !amount || !category) return;
 
-    const path = `users/${user.uid}/transactions`;
+    const path = user ? `users/${user.uid}/transactions` : null;
     try {
+      if (!path) return;
       setIsAdding(true);
       await addDoc(collection(db, path), {
         uid: user.uid,
@@ -268,55 +236,6 @@ export default function App() {
 
   const COLORS = ['#6366f1', '#8b5cf6', '#ec4899', '#f43f5e', '#f59e0b', '#10b981', '#06b6d4'];
 
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50">
-        <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-indigo-600"></div>
-      </div>
-    );
-  }
-
-  if (!user) {
-    return (
-      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-4">
-        <motion.div 
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="max-w-md w-full bg-white rounded-3xl shadow-2xl p-10 text-center"
-        >
-          <div className="w-20 h-20 bg-indigo-600 text-white rounded-2xl flex items-center justify-center mx-auto mb-8 shadow-lg shadow-indigo-200">
-            <Wallet size={40} />
-          </div>
-          <h1 className="text-4xl font-bold text-slate-900 mb-4 tracking-tight">FinTrack</h1>
-          <p className="text-slate-500 mb-10 text-lg leading-relaxed">
-            Assuma o controle total da sua vida financeira de forma simples e elegante.
-          </p>
-          
-          {loginError && (
-            <div className="mb-6 p-4 bg-red-50 text-red-600 rounded-2xl text-sm font-medium border border-red-100">
-              {loginError}
-            </div>
-          )}
-
-          <button 
-            onClick={handleLogin}
-            disabled={isLoggingIn}
-            className="w-full py-4 px-6 bg-indigo-600 text-white rounded-2xl font-semibold text-lg hover:bg-indigo-700 transition-all transform hover:scale-[1.02] active:scale-[0.98] shadow-xl shadow-indigo-100 flex items-center justify-center gap-3 disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {isLoggingIn ? (
-              <div className="animate-spin rounded-full h-6 w-6 border-t-2 border-b-2 border-white"></div>
-            ) : (
-              <>
-                <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" className="w-6 h-6 bg-white rounded-full p-1" alt="Google" />
-                Entrar com Google
-              </>
-            )}
-          </button>
-        </motion.div>
-      </div>
-    );
-  }
-
   return (
     <ErrorBoundary>
       <div className="min-h-screen bg-slate-50 text-slate-900 font-sans pb-20">
@@ -331,17 +250,7 @@ export default function App() {
             </div>
             
             <div className="flex items-center gap-4">
-              <div className="hidden sm:flex flex-col items-end">
-                <span className="text-sm font-semibold text-slate-900">{user.displayName}</span>
-                <span className="text-xs text-slate-500">{user.email}</span>
-              </div>
-              <button 
-                onClick={handleLogout}
-                className="p-2.5 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all"
-                title="Sair"
-              >
-                <LogOut size={22} />
-              </button>
+              {/* Perfil removido para acesso direto */}
             </div>
           </div>
         </header>
